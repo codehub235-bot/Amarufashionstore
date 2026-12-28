@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en-ZA">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Amaru Fashion Store – Rustenburg Mall Boutique & Atelier</title>
+    <meta
+      name="description"
+      content="Shop tailored coats, silk dresses, and cashmere at Amaru Fashion Store, Shop no 30 Rustenburg Mall, Rustenburg 0299. Local pickup and courier delivery."
+    />
+    <meta
+      name="keywords"
+      content="Amaru Fashion Store, Rustenburg Mall clothing store, boutique Rustenburg 0299, luxury tailoring North West, women's fashion Rustenburg, silk dresses, cashmere knitwear, local boutique pickup"
+    />
+    <meta name="robots" content="index, follow" />
+    <meta name="geo.region" content="ZA-NW" />
+    <meta name="geo.placename" content="Rustenburg" />
+    <meta name="geo.position" content="-25.6676;27.2421" />
+    <meta name="ICBM" content="-25.6676, 27.2421" />
+
+    <!-- OpenGraph Social Cards -->
+    <meta property="og:type" content="website" />
+    <meta property="og:locale" content="en_ZA" />
+    <meta property="og:site_name" content="Amaru Fashion Store" />
+    <meta property="og:title" content="Amaru Fashion Store – Rustenburg Mall Boutique & Atelier" />
+    <meta
+      property="og:description"
+      content="Shop tailored coats, silk dresses, and cashmere at Amaru Fashion Store, Shop no 30 Rustenburg Mall, Rustenburg 0299. Local pickup and courier delivery."
+    />
+
+    <!-- Twitter / X Cards -->
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Amaru Fashion Store – Rustenburg Mall Boutique & Atelier" />
+    <meta
+      name="twitter:description"
+      content="Shop tailored coats, silk dresses, and cashmere at Amaru Fashion Store, Shop no 30 Rustenburg Mall, Rustenburg 0299. Local pickup and courier delivery."
+    />
+
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;0,700;1,400&family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+
+    <script>
+      try {
+        var t = localStorage.getItem('amaru_theme');
+        if (t === 'dark' || (!t && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
+          document.documentElement.classList.add('dark');
+          document.documentElement.style.colorScheme = 'dark';
+        }
+      } catch (e) {}
+    </script>
+
+    <!-- Local Business Schema.org Structured Data -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "ClothingStore",
+        "name": "Amaru Fashion Store",
+        "description": "Modern boutique and ready-to-wear atelier offering tailored outerwear, silk dresses, knitwear, live stylist chat, and boutique pickup in Rustenburg Mall.",
+        "email": "bogosimotlhake@gmail.com",
+        "telephone": "+27678144919",
+        "priceRange": "$$",
+        "currenciesAccepted": "ZAR",
+        "paymentAccepted": "Cash, Credit Card, Bank Transfer",
+        "address": {
+          "@type": "PostalAddress",
+          "streetAddress": "Shop no 30 Rustenburg Mall",
+          "addressLocality": "Rustenburg",
+          "addressRegion": "North West",
+          "postalCode": "0299",
+          "addressCountry": "ZA"
+        },
+        "areaServed": [
+          { "@type": "City", "name": "Rustenburg" },
+          { "@type": "AdministrativeArea", "name": "North West" },
+          { "@type": "Country", "name": "South Africa" }
+        ],
+        "openingHoursSpecification": [
+          {
+            "@type": "OpeningHoursSpecification",
+            "dayOfWeek": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"],
+            "opens": "09:00",
+            "closes": "18:00"
+          },
+          {
+            "@type": "OpeningHoursSpecification",
+            "dayOfWeek": ["Sunday"],
+            "opens": "09:00",
+            "closes": "15:00"
+          }
+        ],
+        "contactPoint": {
+          "@type": "ContactPoint",
+          "contactType": "customer service",
+          "telephone": "+27678144919",
+          "email": "bogosimotlhake@gmail.com",
+          "areaServed": "ZA",
+          "availableLanguage": "English"
+        }
+      }
+    </script>
+  </head>
+  <body class="bg-[#FAFAFA] dark:bg-[#0D0E0D] text-[#111110] dark:text-[#F4F3EF] antialiased selection:bg-[#1F3A32] dark:selection:bg-[#2E6A57] selection:text-white transition-colors duration-150">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

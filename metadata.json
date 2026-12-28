@@ -1,0 +1,6 @@
+{
+  "name": "Amaru Fashion Store",
+  "description": "Modern online fashion boutique featuring an editorial journal, real-time customer live chat, self-managed user accounts, and a Firebase-powered admin CRM and leads dashboard.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
