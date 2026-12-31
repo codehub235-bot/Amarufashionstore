@@ -366,7 +366,16 @@
         },
         "paymentMethod": {
           "type": "string",
-          "enum": ["Card on Pickup", "Cash on Delivery", "Bank Transfer"]
+          "enum": ["PayFast", "PayU", "Card on Pickup", "Cash on Delivery", "Bank Transfer"]
+        },
+        "paymentStatus": {
+          "type": "string",
+          "enum": ["Pending", "Awaiting Payment", "Paid", "Cancelled"]
+        },
+        "paymentReference": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120
         },
         "status": {
           "type": "string",

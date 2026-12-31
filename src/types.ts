@@ -12,6 +12,17 @@ export const STORE_CONTACT = {
   whatsappHref: 'https://wa.me/27678144919',
 } as const;
 
+export const ABSA_BANK_DETAILS = {
+  bankName: 'Absa Bank',
+  accountHolder: '',
+  accountNumber: '',
+  accountType: 'Business Cheque Account',
+  branchCode: '632005',
+  swiftCode: 'ABSAZAJJ',
+  proofEmail: STORE_CONTACT.email,
+  proofWhatsApp: STORE_CONTACT.phoneDisplay,
+} as const;
+
 export const SOCIAL_PLATFORMS = [
   'Instagram',
   'TikTok',
@@ -37,8 +48,11 @@ export type BlogCategory = (typeof BLOG_CATEGORIES)[number];
 export const ORDER_STATUSES = ['Pending', 'Confirmed', 'Shipped', 'Delivered', 'Cancelled'] as const;
 export type OrderStatus = (typeof ORDER_STATUSES)[number];
 
-export const PAYMENT_METHODS = ['Card on Pickup', 'Cash on Delivery', 'Bank Transfer'] as const;
+export const PAYMENT_METHODS = ['PayFast', 'PayU', 'Card on Pickup', 'Cash on Delivery', 'Bank Transfer'] as const;
 export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
+
+export const PAYMENT_STATUSES = ['Pending', 'Awaiting Payment', 'Paid', 'Cancelled'] as const;
+export type PaymentStatus = (typeof PAYMENT_STATUSES)[number];
 
 export const SIZES = ['XS', 'S', 'M', 'L', 'XL'] as const;
 export const PREFERRED_SIZES = ['XS', 'S', 'M', 'L', 'XL', 'Unset'] as const;
@@ -201,6 +215,8 @@ export interface Order {
   shippingFee: number;
   total: number;
   paymentMethod: PaymentMethod;
+  paymentStatus?: PaymentStatus;
+  paymentReference?: string;
   status: OrderStatus;
   createdAt: Timestamp | null;
   updatedAt: Timestamp | null;

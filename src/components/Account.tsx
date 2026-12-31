@@ -515,7 +515,8 @@ export function Account({
                           {order.orderNumber}
                         </p>
                         <p className="text-xs text-[#666460] dark:text-[#9E9B94] mt-0.5">
-                          {formatDate(order.createdAt, true)} · {order.paymentMethod} ·{' '}
+                          {formatDate(order.createdAt, true)} · {order.paymentMethod}
+                          {order.paymentStatus ? ` (${order.paymentStatus})` : ''} ·{' '}
                           <span className="tabular-nums">{order.items.length} item(s)</span>
                         </p>
                       </div>

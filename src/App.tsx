@@ -101,6 +101,33 @@ function AppShell() {
     void loadPosts();
   }, [loadProducts, loadPosts]);
 
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const paymentState = params.get('payment');
+    const provider = params.get('provider');
+    const orderRef = params.get('order');
+    if (paymentState === 'success' || paymentState === 'cancelled') {
+      const label = provider === 'payu' ? 'PayU' : provider === 'payfast' ? 'PayFast' : 'Payment';
+      const safeRef = orderRef && /^[a-zA-Z0-9_-]{1,40}$/.test(orderRef) ? ` (${orderRef})` : '';
+      if (paymentState === 'success') {
+        notify(`${label} payment submitted${safeRef}. Check Account → Orders for status updates.`, 'success');
+        setAccountTab('orders');
+        setActiveView('account');
+      } else {
+        notify(`${label} payment was cancelled${safeRef}. You can retry from your order history.`, 'info');
+      }
+      params.delete('payment');
+      params.delete('provider');
+      params.delete('order');
+      const nextSearch = params.toString();
+      window.history.replaceState(
+        {},
+        '',
+        `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`
+      );
+    }
+  }, [notify]);
+
   const navigate = useCallback((view: AppView) => {
     setActiveView(view);
     if (view !== 'account') setAccountTab('profile');
@@ -387,7 +414,7 @@ function AppShell() {
         <div
           role="status"
           aria-live="polite"
-          className={`fixed bottom-5 right-5 z-50 max-w-sm px-4 py-3 border text-xs font-medium flex items-center justify-between gap-4 shadow-sm ${
+          className={`fixed bottom-5 right-5 z-[60] max-w-sm px-4 py-3 border text-xs font-medium flex items-center justify-between gap-4 shadow-sm ${
             toast.tone === 'error'
               ? 'bg-[#FEF2F2] dark:bg-[#2C1616] border-[#FECACA] dark:border-[#5C2525] text-[#991B1B] dark:text-[#FCA5A5]'
               : toast.tone === 'success'

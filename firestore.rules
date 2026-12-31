@@ -130,7 +130,7 @@ service cloud.firestore {
 
     function isValidOrder(data) {
       return data.keys().hasAll(['orderNumber', 'userId', 'customerName', 'customerEmail', 'customerPhone', 'shippingAddress', 'postalCode', 'items', 'subtotal', 'shippingFee', 'total', 'paymentMethod', 'status', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['orderNumber', 'userId', 'customerName', 'customerEmail', 'customerPhone', 'shippingAddress', 'postalCode', 'items', 'subtotal', 'shippingFee', 'total', 'paymentMethod', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['orderNumber', 'userId', 'customerName', 'customerEmail', 'customerPhone', 'shippingAddress', 'postalCode', 'items', 'subtotal', 'shippingFee', 'total', 'paymentMethod', 'paymentStatus', 'paymentReference', 'status', 'createdAt', 'updatedAt'])
         && data.orderNumber is string && data.orderNumber.size() >= 1 && data.orderNumber.size() <= 40
         && isValidId(data.userId)
         && data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 120
@@ -142,7 +142,9 @@ service cloud.firestore {
         && data.subtotal is number && data.subtotal > 0 && data.subtotal <= 500000
         && data.shippingFee is number && data.shippingFee >= 0 && data.shippingFee <= 10000
         && data.total is number && data.total > 0 && data.total <= 510000
-        && data.paymentMethod is string && data.paymentMethod in ['Card on Pickup', 'Cash on Delivery', 'Bank Transfer']
+        && data.paymentMethod is string && data.paymentMethod in ['PayFast', 'PayU', 'Card on Pickup', 'Cash on Delivery', 'Bank Transfer']
+        && (!('paymentStatus' in data) || (data.paymentStatus is string && data.paymentStatus in ['Pending', 'Awaiting Payment', 'Paid', 'Cancelled']))
+        && isOptionalString(data, 'paymentReference', 120)
         && data.status is string && data.status in ['Pending', 'Confirmed', 'Shipped', 'Delivered', 'Cancelled']
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -321,6 +323,7 @@ service cloud.firestore {
         && isValidOrder(incoming())
         && incoming().userId == request.auth.uid
         && incoming().status == 'Pending'
+        && (!('paymentStatus' in incoming()) || incoming().paymentStatus in ['Pending', 'Awaiting Payment'])
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isEmailVerified()
@@ -331,7 +334,7 @@ service cloud.firestore {
         && incoming().orderNumber == existing().orderNumber
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paymentStatus', 'paymentReference', 'updatedAt']);
       allow delete: if isAdmin() && isValidId(orderId);
     }
 

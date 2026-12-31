@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  addDoc,
   collection,
   doc,
   limit,
@@ -9,10 +8,9 @@ import {
   query,
   serverTimestamp,
   updateDoc,
-  writeBatch,
 } from 'firebase/firestore';
-import { CheckCircle2, MessageSquare, Send } from 'lucide-react';
-import { db, handleFirestoreError, OperationType } from '../firebase';
+import { AlertCircle, CheckCircle2, MessageSquare, RefreshCw, Send } from 'lucide-react';
+import { db } from '../firebase';
 import { useAuth } from '../context/AuthContext';
 import {
   formatDate,
@@ -22,11 +20,18 @@ import {
   type ChatMessage,
   type ChatThread,
 } from '../types';
+import {
+  getChatErrorMessage,
+  getInstantStoreReply,
+  logChatError,
+  normalizeChatSenderName,
+  sendChatMessage,
+} from '../utils/chat';
 
 const QUICK_PROMPTS = [
-  'What size should I choose for the Kora Belted Wool Trench?',
-  'Do you offer complimentary tailoring or sleeve adjustments?',
+  'Where are you located?',
   'How long does delivery take for local orders?',
+  'Do you offer complimentary tailoring or sleeve adjustments?',
 ];
 
 export function LiveChat() {
@@ -37,150 +42,209 @@ export function LiveChat() {
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
   const [loadingMessages, setLoadingMessages] = useState(false);
-  const endRef = useRef<HTMLDivElement | null>(null);
+  const [chatError, setChatError] = useState<string | null>(null);
+  const [sendError, setSendError] = useState<string | null>(null);
+  const [retryKey, setRetryKey] = useState(0);
+  const messagesContainerRef = useRef<HTMLDivElement | null>(null);
 
   const activeChatId = isAdmin ? selectedChatId : user?.uid || '';
 
-  // Admin: subscribe to all customer threads
+  // Clear local state cleanly on sign-out
   useEffect(() => {
-    if (!authReady || !user || !isAdmin) {
+    if (!user) {
       setThreads([]);
-      return;
+      setSelectedChatId('');
+      setMessages([]);
+      setChatError(null);
+      setSendError(null);
+      setLoadingMessages(false);
     }
-    const q = query(collection(db, 'chats'), orderBy('updatedAt', 'desc'), limit(40));
-    const unsubscribe = onSnapshot(
-      q,
-      (snap) => {
-        const list = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ChatThread, 'id'>) }));
-        setThreads(list);
-        setSelectedChatId((prev) => prev || list[0]?.id || '');
-      },
-      (error) => {
-        handleFirestoreError(error, OperationType.LIST, 'chats');
-      }
-    );
-    return unsubscribe;
-  }, [authReady, user, isAdmin]);
+  }, [user]);
 
-  // Customer: check own thread status (or rely on activeChatId)
+  // Admin: subscribe to all customer threads after ID token is ready
+  useEffect(() => {
+    if (!authReady || !user || !isAdmin) return;
+    let cancelled = false;
+    let unsubscribe: (() => void) | undefined;
+
+    setChatError(null);
+
+    void user
+      .getIdToken()
+      .then(() => {
+        if (cancelled) return;
+        const q = query(collection(db, 'chats'), orderBy('updatedAt', 'desc'), limit(40));
+        unsubscribe = onSnapshot(
+          q,
+          (snap) => {
+            const list = snap.docs.map((d) => ({
+              id: d.id,
+              ...(d.data() as Omit<ChatThread, 'id'>),
+            }));
+            setThreads(list);
+            setChatError(null);
+            setSelectedChatId((prev) =>
+              prev && list.some((t) => t.id === prev) ? prev : list[0]?.id || ''
+            );
+          },
+          (error) => {
+            logChatError('admin-list-threads', 'chats', error);
+            setChatError(getChatErrorMessage(error));
+          }
+        );
+      })
+      .catch((error) => {
+        if (cancelled) return;
+        logChatError('admin-get-token', 'chats', error);
+        setChatError(getChatErrorMessage(error));
+      });
+
+    return () => {
+      cancelled = true;
+      unsubscribe?.();
+    };
+  }, [authReady, user, isAdmin, retryKey]);
+
+  // Customer: subscribe to own thread document after ID token is ready
   useEffect(() => {
     if (!authReady || !user || isAdmin) return;
-    const ref = doc(db, 'chats', user.uid);
-    const unsubscribe = onSnapshot(
-      ref,
-      (snap) => {
-        if (snap.exists()) {
-          setThreads([{ id: snap.id, ...(snap.data() as Omit<ChatThread, 'id'>) }]);
-        } else {
-          setThreads([]);
-        }
-      },
-      (error) => {
-        handleFirestoreError(error, OperationType.GET, `chats/${user.uid}`);
-      }
-    );
-    return unsubscribe;
-  }, [authReady, user, isAdmin]);
+    let cancelled = false;
+    let unsubscribe: (() => void) | undefined;
+
+    setChatError(null);
+
+    void user
+      .getIdToken()
+      .then(() => {
+        if (cancelled) return;
+        const ref = doc(db, 'chats', user.uid);
+        unsubscribe = onSnapshot(
+          ref,
+          (snap) => {
+            if (snap.exists()) {
+              setThreads([{ id: snap.id, ...(snap.data() as Omit<ChatThread, 'id'>) }]);
+            } else {
+              setThreads([]);
+            }
+            setChatError(null);
+          },
+          (error) => {
+            logChatError('customer-get-thread', `chats/${user.uid}`, error);
+            setChatError(getChatErrorMessage(error));
+          }
+        );
+      })
+      .catch((error) => {
+        if (cancelled) return;
+        logChatError('customer-get-token', `chats/${user.uid}`, error);
+        setChatError(getChatErrorMessage(error));
+      });
+
+    return () => {
+      cancelled = true;
+      unsubscribe?.();
+    };
+  }, [authReady, user, isAdmin, retryKey]);
 
   // Active thread messages real-time listener
   useEffect(() => {
     if (!authReady || !user || !activeChatId) {
       setMessages([]);
+      setLoadingMessages(false);
       return;
     }
+    let cancelled = false;
+    let unsubscribe: (() => void) | undefined;
+
     setLoadingMessages(true);
     const path = `chats/${activeChatId}/messages`;
-    const q = query(collection(db, path), orderBy('createdAt', 'asc'), limit(100));
-    const unsubscribe = onSnapshot(
-      q,
-      (snap) => {
-        setMessages(
-          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ChatMessage, 'id'>) }))
+
+    void user
+      .getIdToken()
+      .then(() => {
+        if (cancelled) return;
+        const q = query(collection(db, path), orderBy('createdAt', 'asc'), limit(100));
+        unsubscribe = onSnapshot(
+          q,
+          (snap) => {
+            setMessages(
+              snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ChatMessage, 'id'>) }))
+            );
+            setLoadingMessages(false);
+            setChatError(null);
+          },
+          (error) => {
+            logChatError('list-messages', path, error);
+            setLoadingMessages(false);
+            setChatError(getChatErrorMessage(error));
+          }
         );
+      })
+      .catch((error) => {
+        if (cancelled) return;
+        logChatError('messages-get-token', path, error);
         setLoadingMessages(false);
-      },
-      (error) => {
-        setLoadingMessages(false);
-        handleFirestoreError(error, OperationType.LIST, path);
-      }
-    );
-    return unsubscribe;
-  }, [authReady, user, activeChatId]);
+        setChatError(getChatErrorMessage(error));
+      });
+
+    return () => {
+      cancelled = true;
+      unsubscribe?.();
+    };
+  }, [authReady, user, activeChatId, retryKey]);
 
   useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: 'smooth' });
+    if (messagesContainerRef.current) {
+      messagesContainerRef.current.scrollTop = messagesContainerRef.current.scrollHeight;
+    }
   }, [messages.length]);
 
-  const sendMessage = async (textToSend?: string) => {
-    if (!user || !activeChatId) return;
+  const handleSend = async (textToSend?: string) => {
+    if (!user || !activeChatId || sending) return;
     const text = (textToSend ?? draft).trim().slice(0, VALIDATION.CHAT_MSG_MAX);
     if (!text) return;
 
     setSending(true);
-    const senderName = (profile?.displayName || user.displayName || user.email?.split('@')[0] || 'Member').slice(0, 120);
+    setSendError(null);
+    const senderName = normalizeChatSenderName(
+      profile?.displayName || user.displayName,
+      user.email
+    );
     const senderRole = isAdmin ? 'admin' : 'customer';
-    const chatRef = doc(db, 'chats', activeChatId);
-    const existingThread = threads.find((t) => t.id === activeChatId);
 
     try {
-      if (!existingThread && !isAdmin) {
-        // First message creates parent thread & message atomically (existsAfter rule!)
-        const msgRef = doc(collection(db, 'chats', activeChatId, 'messages'));
-        const batch = writeBatch(db);
-        batch.set(chatRef, {
-          userId: user.uid,
-          customerName: senderName,
-          lastMessage: text.slice(0, 500),
-          lastSenderRole: 'customer',
-          status: 'Open',
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-        batch.set(msgRef, {
-          chatId: activeChatId,
-          senderId: user.uid,
-          senderName,
-          senderRole: 'customer',
-          text,
-          createdAt: serverTimestamp(),
-        });
-        await batch.commit();
-      } else {
-        await addDoc(collection(db, 'chats', activeChatId, 'messages'), {
-          chatId: activeChatId,
-          senderId: user.uid,
-          senderName,
-          senderRole,
-          text,
-          createdAt: serverTimestamp(),
-        });
-        await updateDoc(chatRef, {
-          lastMessage: text.slice(0, 500),
-          lastSenderRole: senderRole,
-          status: 'Open',
-          updatedAt: serverTimestamp(),
-        });
-      }
+      await sendChatMessage({
+        user,
+        chatId: activeChatId,
+        senderName,
+        senderRole,
+        text,
+      });
       setDraft('');
+      setChatError(null);
     } catch (error) {
-      notify('Unable to send message. Please try again.', 'error');
-      handleFirestoreError(error, OperationType.WRITE, `chats/${activeChatId}/messages`);
+      logChatError('send-message', `chats/${activeChatId}/messages`, error);
+      const message = getChatErrorMessage(error);
+      setSendError(message);
+      notify(message, 'error');
     } finally {
       setSending(false);
     }
   };
 
   const toggleThreadStatus = async (thread: ChatThread) => {
-    if (!isAdmin) return;
+    if (!isAdmin || !user) return;
     const nextStatus = thread.status === 'Open' ? 'Resolved' : 'Open';
     try {
+      await user.getIdToken();
       await updateDoc(doc(db, 'chats', thread.id), {
         status: nextStatus,
         updatedAt: serverTimestamp(),
       });
       notify(`Conversation marked ${nextStatus}.`, 'success');
     } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, `chats/${thread.id}`);
+      logChatError('toggle-status', `chats/${thread.id}`, error);
+      notify(getChatErrorMessage(error), 'error');
     }
   };
 
@@ -198,24 +262,32 @@ export function LiveChat() {
             Sign in with Google to open a private, real-time conversation with the Amaru Fashion
             Store team regarding sizing, fabric care, custom orders, or delivery updates.
           </p>
-          <button
-            type="button"
-            disabled={authLoading}
-            onClick={() => void signInWithGoogle()}
-            className="px-7 py-3 bg-[#1F3A32] dark:bg-[#2E6A57] text-white text-sm font-medium hover:bg-[#162B25] dark:hover:bg-[#3A7F69] disabled:opacity-50 transition-colors cursor-pointer"
-          >
-            {authLoading ? 'Signing in...' : 'Sign in with Google to Chat'}
-          </button>
+          <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
+            <button
+              type="button"
+              disabled={authLoading}
+              onClick={() => void signInWithGoogle()}
+              className="w-full sm:w-auto px-7 py-3 bg-[#1F3A32] dark:bg-[#2E6A57] text-white text-sm font-medium hover:bg-[#162B25] dark:hover:bg-[#3A7F69] disabled:opacity-50 transition-colors cursor-pointer"
+            >
+              {authLoading ? 'Signing in...' : 'Sign in with Google to Chat'}
+            </button>
+            <a
+              href={STORE_CONTACT.whatsappHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="w-full sm:w-auto px-7 py-3 border border-[#D4D2CC] dark:border-[#393F3C] text-sm font-medium text-[#111110] dark:text-[#F4F3EF] hover:border-[#1F3A32] dark:hover:border-[#4E9A81] transition-colors"
+            >
+              WhatsApp {STORE_CONTACT.phoneDisplay}
+            </a>
+          </div>
 
           <div className="mt-8 pt-6 border-t border-[#E6E5E1] dark:border-[#282C2A] text-xs text-[#666460] dark:text-[#9E9B94] space-y-1.5">
             <p>{STORE_CONTACT.fullAddress}</p>
             <p>
-              <a href={STORE_CONTACT.whatsappHref} target="_blank" rel="noopener noreferrer" className="hover:text-[#1F3A32] dark:hover:text-[#66B99C] underline">
-                WhatsApp / Phone: {STORE_CONTACT.phoneDisplay}
-              </a>
-            </p>
-            <p>
-              <a href={`mailto:${STORE_CONTACT.email}`} className="hover:text-[#1F3A32] dark:hover:text-[#66B99C] underline">
+              <a
+                href={`mailto:${STORE_CONTACT.email}`}
+                className="hover:text-[#1F3A32] dark:hover:text-[#66B99C] underline"
+              >
                 {STORE_CONTACT.email}
               </a>
             </p>
@@ -226,6 +298,7 @@ export function LiveChat() {
   }
 
   const activeThread = threads.find((t) => t.id === activeChatId);
+  const canSend = Boolean(activeChatId && user.emailVerified && !sending);
 
   return (
     <div className="bg-[#FAFAFA] dark:bg-[#0D0E0D] min-h-[78vh] py-10 px-6">
@@ -240,7 +313,7 @@ export function LiveChat() {
             </h1>
           </div>
           <p className="text-xs text-[#666460] dark:text-[#9E9B94]">
-            Synced directly with Firebase Cloud Firestore
+            Direct boutique support · Rustenburg Mall
           </p>
         </div>
 
@@ -263,9 +336,14 @@ export function LiveChat() {
                       <button
                         key={thread.id}
                         type="button"
-                        onClick={() => setSelectedChatId(thread.id)}
+                        onClick={() => {
+                          setSelectedChatId(thread.id);
+                          setSendError(null);
+                        }}
                         className={`w-full text-left p-4 transition-colors cursor-pointer ${
-                          active ? 'bg-[#F2F1EE] dark:bg-[#1D201E]' : 'hover:bg-[#FAFAFA] dark:hover:bg-[#1B1E1C]'
+                          active
+                            ? 'bg-[#F2F1EE] dark:bg-[#1D201E]'
+                            : 'hover:bg-[#FAFAFA] dark:hover:bg-[#1B1E1C]'
                         }`}
                       >
                         <div className="flex items-center justify-between gap-2 mb-1">
@@ -274,7 +352,9 @@ export function LiveChat() {
                           </span>
                           <span
                             className={`text-[11px] font-medium ${
-                              thread.status === 'Open' ? 'text-[#1F3A32] dark:text-[#66B99C]' : 'text-[#8E8B85] dark:text-[#84817B]'
+                              thread.status === 'Open'
+                                ? 'text-[#1F3A32] dark:text-[#66B99C]'
+                                : 'text-[#8E8B85] dark:text-[#84817B]'
                             }`}
                           >
                             {thread.status}
@@ -295,20 +375,24 @@ export function LiveChat() {
             </aside>
           ) : (
             <aside className="lg:col-span-4 border-b lg:border-b-0 lg:border-r border-[#E6E5E1] dark:border-[#282C2A] p-6 bg-[#FAFAFA] dark:bg-[#0D0E0D] flex flex-col">
-              <p className="text-xs font-medium text-[#111110] dark:text-[#F4F3EF] mb-2">Amaru Client Services</p>
+              <p className="text-xs font-medium text-[#111110] dark:text-[#F4F3EF] mb-2">
+                Amaru Client Services
+              </p>
               <p className="text-sm text-[#666460] dark:text-[#9E9B94] leading-relaxed mb-6">
                 Our studio team responds to fit guidance, shipping timelines, and styling requests.
                 Every message persists securely in your account history.
               </p>
 
-              <p className="text-xs font-medium text-[#111110] dark:text-[#F4F3EF] mb-2.5">Quick questions</p>
+              <p className="text-xs font-medium text-[#111110] dark:text-[#F4F3EF] mb-2.5">
+                Quick questions
+              </p>
               <div className="space-y-2 mb-6">
                 {QUICK_PROMPTS.map((prompt) => (
                   <button
                     key={prompt}
                     type="button"
-                    onClick={() => void sendMessage(prompt)}
-                    disabled={sending}
+                    onClick={() => void handleSend(prompt)}
+                    disabled={!canSend}
                     className="w-full text-left p-3 bg-white dark:bg-[#151716] border border-[#E6E5E1] dark:border-[#282C2A] hover:border-[#1F3A32] dark:hover:border-[#4E9A81] text-xs text-[#111110] dark:text-[#F4F3EF] leading-relaxed transition-colors cursor-pointer disabled:opacity-50"
                   >
                     {prompt}
@@ -317,16 +401,26 @@ export function LiveChat() {
               </div>
 
               <div className="mt-auto pt-4 border-t border-[#E6E5E1] dark:border-[#282C2A] text-xs text-[#666460] dark:text-[#9E9B94] space-y-1.5">
-                <p className="font-medium text-[#111110] dark:text-[#F4F3EF]">Direct Boutique Contact</p>
+                <p className="font-medium text-[#111110] dark:text-[#F4F3EF]">
+                  Direct Boutique Contact
+                </p>
                 <p>{STORE_CONTACT.addressLine1}</p>
                 <p>{STORE_CONTACT.addressLine2}</p>
                 <p>
-                  <a href={STORE_CONTACT.whatsappHref} target="_blank" rel="noopener noreferrer" className="hover:text-[#1F3A32] dark:hover:text-[#66B99C] underline">
+                  <a
+                    href={STORE_CONTACT.whatsappHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="hover:text-[#1F3A32] dark:hover:text-[#66B99C] underline"
+                  >
                     WhatsApp: {STORE_CONTACT.phoneDisplay}
                   </a>
                 </p>
                 <p>
-                  <a href={`mailto:${STORE_CONTACT.email}`} className="hover:text-[#1F3A32] dark:hover:text-[#66B99C] underline break-all">
+                  <a
+                    href={`mailto:${STORE_CONTACT.email}`}
+                    className="hover:text-[#1F3A32] dark:hover:text-[#66B99C] underline break-all"
+                  >
                     {STORE_CONTACT.email}
                   </a>
                 </p>
@@ -348,7 +442,9 @@ export function LiveChat() {
                       : 'Amaru Atelier Concierge'}
                   </p>
                   <p className="text-[11px] text-[#666460] dark:text-[#9E9B94]">
-                    {activeThread ? `Thread status: ${activeThread.status}` : 'Start a new conversation'}
+                    {activeThread
+                      ? `Thread status: ${activeThread.status}`
+                      : 'Start a new conversation'}
                   </p>
                 </div>
               </div>
@@ -365,7 +461,53 @@ export function LiveChat() {
               )}
             </div>
 
-            <div className="flex-1 overflow-y-auto p-6 space-y-4 bg-[#FFFFFF]">
+            {!user.emailVerified && (
+              <div className="px-6 py-2.5 bg-[#FEF3C7] dark:bg-[#3A2B11] border-b border-[#FDE68A] dark:border-[#6B4D18] text-xs text-[#92400E] dark:text-[#FCD34D] flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>
+                  Please verify your Google email address before sending messages. You can also reach
+                  us on{' '}
+                  <a
+                    href={STORE_CONTACT.whatsappHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="underline font-medium"
+                  >
+                    WhatsApp ({STORE_CONTACT.phoneDisplay})
+                  </a>
+                  .
+                </span>
+              </div>
+            )}
+
+            {(chatError || sendError) && (
+              <div
+                role="alert"
+                className="px-6 py-3 bg-[#FEF2F2] dark:bg-[#2C1616] border-b border-[#FECACA] dark:border-[#5C2525] text-xs text-[#991B1B] dark:text-[#FCA5A5] flex items-center justify-between gap-3"
+              >
+                <div className="flex items-start gap-2 min-w-0">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{sendError || chatError}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setChatError(null);
+                    setSendError(null);
+                    setRetryKey((k) => k + 1);
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 border border-[#FCA5A5] dark:border-[#7F3939] text-[11px] font-medium hover:bg-white/60 dark:hover:bg-black/20 transition-colors cursor-pointer shrink-0"
+                >
+                  <RefreshCw className="w-3 h-3" />
+                  Retry
+                </button>
+              </div>
+            )}
+
+            <div
+              ref={messagesContainerRef}
+              className="flex-1 overflow-y-auto p-6 space-y-4 bg-white dark:bg-[#151716]"
+            >
               {!activeChatId ? (
                 <div className="h-full flex items-center justify-center text-sm text-[#666460] dark:text-[#9E9B94]">
                   Choose a customer conversation on the left to reply.
@@ -385,38 +527,78 @@ export function LiveChat() {
                   </p>
                 </div>
               ) : (
-                messages.map((msg) => {
+                messages.map((msg, idx) => {
                   const isMine = msg.senderId === user.uid;
+                  const instantReply =
+                    !isAdmin && msg.senderRole === 'customer'
+                      ? getInstantStoreReply(msg.text)
+                      : null;
+                  const showPendingNotice =
+                    !isAdmin &&
+                    idx === messages.length - 1 &&
+                    msg.senderRole === 'customer' &&
+                    !instantReply;
+
                   return (
-                    <div
-                      key={msg.id}
-                      className={`flex flex-col max-w-[82%] ${isMine ? 'ml-auto items-end' : 'items-start'}`}
-                    >
-                      <div className="flex items-center gap-2 text-[11px] text-[#8E8B85] dark:text-[#84817B] mb-1">
-                        <span>{msg.senderRole === 'admin' ? `${msg.senderName} · Atelier` : msg.senderName}</span>
-                        <span aria-hidden="true">·</span>
-                        <span>{formatDate(msg.createdAt, true)}</span>
-                      </div>
+                    <div key={msg.id} className="space-y-3">
                       <div
-                        className={`px-4 py-2.5 text-sm leading-relaxed whitespace-pre-wrap break-words ${
-                          isMine
-                            ? 'bg-[#1F3A32] dark:bg-[#2E6A57] text-white'
-                            : 'bg-[#F2F1EE] dark:bg-[#1D201E] text-[#111110] dark:text-[#F4F3EF]'
-                        }`}
+                        className={`flex flex-col max-w-[82%] ${isMine ? 'ml-auto items-end' : 'items-start'}`}
                       >
-                        {msg.text}
+                        <div className="flex items-center gap-2 text-[11px] text-[#8E8B85] dark:text-[#84817B] mb-1">
+                          <span>
+                            {msg.senderRole === 'admin'
+                              ? `${msg.senderName} · Atelier`
+                              : msg.senderName}
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span>{formatDate(msg.createdAt, true)}</span>
+                        </div>
+                        <div
+                          className={`px-4 py-2.5 text-sm leading-relaxed whitespace-pre-wrap break-words ${
+                            isMine
+                              ? 'bg-[#1F3A32] dark:bg-[#2E6A57] text-white'
+                              : 'bg-[#F2F1EE] dark:bg-[#1D201E] text-[#111110] dark:text-[#F4F3EF]'
+                          }`}
+                        >
+                          {msg.text}
+                        </div>
                       </div>
+
+                      {instantReply && (
+                        <div className="flex flex-col max-w-[85%] items-start">
+                          <div className="text-[11px] text-[#8E8B85] dark:text-[#84817B] mb-1">
+                            Amaru Store · Instant Info
+                          </div>
+                          <div className="px-4 py-2.5 text-sm leading-relaxed bg-[#F2F1EE] dark:bg-[#1D201E] text-[#111110] dark:text-[#F4F3EF] border border-[#E6E5E1] dark:border-[#2E3330]">
+                            {instantReply}
+                          </div>
+                        </div>
+                      )}
+
+                      {showPendingNotice && (
+                        <p className="text-xs text-[#666460] dark:text-[#9E9B94]">
+                          Message sent to our Rustenburg Mall team. For an immediate reply,{' '}
+                          <a
+                            href={STORE_CONTACT.whatsappHref}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="underline text-[#1F3A32] dark:text-[#66B99C]"
+                          >
+                            WhatsApp {STORE_CONTACT.phoneDisplay}
+                          </a>
+                          .
+                        </p>
+                      )}
                     </div>
                   );
                 })
               )}
-              <div ref={endRef} />
             </div>
 
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                void sendMessage();
+                void handleSend();
               }}
               className="p-4 border-t border-[#E6E5E1] dark:border-[#282C2A] bg-[#FAFAFA] dark:bg-[#0D0E0D] flex items-center gap-2.5"
             >
@@ -424,18 +606,24 @@ export function LiveChat() {
                 type="text"
                 value={draft}
                 onChange={(e) => setDraft(e.target.value)}
-                disabled={!activeChatId || sending}
+                disabled={!canSend}
                 maxLength={VALIDATION.CHAT_MSG_MAX}
-                placeholder={activeChatId ? 'Write a message...' : 'Select a thread first'}
-                className="flex-1 px-4 py-2.5 bg-white dark:bg-[#151716] border border-[#D4D2CC] dark:border-[#393F3C] text-sm text-[#111110] dark:text-[#F4F3EF] placeholder:text-[#8E8B85] focus:outline-none focus:border-[#1F3A32] dark:focus:border-[#4E9A81] disabled:bg-[#F2F1EE]"
+                placeholder={
+                  !user.emailVerified
+                    ? 'Verify your email to chat'
+                    : activeChatId
+                      ? 'Write a message...'
+                      : 'Select a thread first'
+                }
+                className="flex-1 px-4 py-2.5 bg-white dark:bg-[#151716] border border-[#D4D2CC] dark:border-[#393F3C] text-sm text-[#111110] dark:text-[#F4F3EF] placeholder:text-[#8E8B85] focus:outline-none focus:border-[#1F3A32] dark:focus:border-[#4E9A81] disabled:bg-[#F2F1EE] dark:disabled:bg-[#1D201E]"
               />
               <button
                 type="submit"
-                disabled={!activeChatId || !draft.trim() || sending}
-                className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#111110] dark:bg-[#2B2E2C] text-white text-sm font-medium hover:bg-[#1F3A32] disabled:opacity-45 transition-colors cursor-pointer shrink-0"
+                disabled={!canSend || !draft.trim()}
+                className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#111110] dark:bg-[#2E6A57] text-white text-sm font-medium hover:bg-[#1F3A32] dark:hover:bg-[#3A7F69] disabled:opacity-45 transition-colors cursor-pointer shrink-0"
               >
                 <Send className="w-4 h-4" strokeWidth={1.5} />
-                Send
+                {sending ? 'Sending...' : 'Send'}
               </button>
             </form>
           </div>
